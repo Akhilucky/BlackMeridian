@@ -80,7 +80,7 @@ class MissionEvaluation(BaseModel):
 class MissionReport(BaseModel):
     id: str = Field(default_factory=uid)
     objective: str
-    status: Literal["completed", "failed"]
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
     created_at: datetime = Field(default_factory=now)
     seed: int
     initial_state: WorldState

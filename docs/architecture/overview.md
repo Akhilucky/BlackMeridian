@@ -1,12 +1,11 @@
 # Architecture
 
-The synchronous modular monolith executes a mission as follows:
-
 ```text
-Seeded failure → snapshot → AXIOM deterministic planner → DEADBOLT decision
-→ VECTOR simulated repair → BADLANDS state → SPECTER health → evaluation → SQL report
+Seeded failure → checkpoint / proposed-action audit → AXIOM plan
+→ DEADBOLT decision and audit → isolated VECTOR simulated action
+→ atomic BADLANDS state / event checkpoint → SPECTER health → final evaluation
 ```
 
-Pydantic models define the boundaries. The capability registry describes a versioned simulated repair operation. DEADBOLT checks capability, permissions, parameters, target state, resource budget, and stop flag on every action. VECTOR checks the decision belongs to the action and rechecks state before applying it. Events and decisions are retained in the mission report. The API and CLI persist the same report structure.
+Pydantic models define boundaries. The capability registry describes a versioned simulated repair operation. DEADBOLT checks capability, permissions, parameters, target state, resource budget, and stop flag. VECTOR checks the matching decision and state before applying it. A spawned process performs simulated mutations on a copy, with a wall-clock timeout. Only a completed result is committed. Version checks make cancellation and action results mutually exclusive at checkpoint boundaries. Queued and running missions resume after restart. SQL audit entries and snapshots are committed together. See [ADR 0002](../decisions/0002-durable-runtime.md) for guarantees and limits.
 
-The policy engine and executor are in-process Python modules, not isolated security boundaries against malicious code running in the same process. The system exposes no real infrastructure adapter. The current event list is a report history, not a message broker. Simulation state is in memory during a synchronous run; only completed reports persist. See status for limitations.
+The policy engine and executor are not isolated security boundaries against malicious code in the host process. There is no real infrastructure adapter or message broker. Single-host ownership is enforced for the configured database URL; multi-host operation is not supported.
