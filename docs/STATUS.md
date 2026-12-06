@@ -7,3 +7,5 @@ Limitations: a small synchronous simulation, not the target city; no model provi
 Validation results are recorded after running the checks.
 
 Validated locally: `pytest -q` (6 passed), `ruff check .` (passed), `python -m backend --seed 7` (grid-b restored, 5 simulated minutes, 1 repair unit, 0 denials), and `python -m benchmarks.blackout` (10/10 simulated runs succeeded, 0 denials). These are baseline results on this small synthetic scenario, not real-world performance.
+
+Frontend validation: `npm install` and `npm run build` passed (TypeScript and Vite). Docker and PostgreSQL remain unverified.
