@@ -29,7 +29,7 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. The frontend reads the API at http://127.0.0.1:8000. API documentation is at http://127.0.0.1:8000/docs. The API has no authentication and is intended for local use only. Mission creation returns HTTP 202 with a queued mission; poll its resource for status, POST `/api/missions/{id}/cancel` to cancel, and GET `/api/missions/{id}/audit` for its durable audit trail. On startup the API resumes unfinished jobs. Cancellation cannot undo a previously committed action.
+Open http://127.0.0.1:5173. The command center visualizes the selected mission’s actual simulated infrastructure dependencies, lets you compare initial and current state, and shows the action plan, simulation events, audit trail and mission history. It also exposes scenario controls and cancellation. The frontend reads the API at http://127.0.0.1:8000. API documentation is at http://127.0.0.1:8000/docs. The API has no authentication and is intended for local use only. Mission creation returns HTTP 202 with a queued mission; poll its resource for status, POST `/api/missions/{id}/cancel` to cancel, and GET `/api/missions/{id}/audit` for its durable audit trail. On startup the API resumes unfinished jobs. Cancellation cannot undo a previously committed action.
 
 ## Verification and benchmarks
 

@@ -7,7 +7,7 @@
 - Reproducible action-level error and timeout injection at a selected plan position. Failed child-process mutations are discarded; prior committed actions remain in the report and audit. Configuration is persisted for restart.
 - Asynchronous API missions with cancellation, isolated action execution and a one-second per-action wall-clock deadline. The CLI uses the same checkpointed runtime.
 - SQL checkpoints and audit entries committed together for mission creation, proposed actions, policy decisions, action results, events and terminal state. The API resumes queued and running missions on startup. Committed simulated actions are not repeated; unfinished ones are reauthorized and retried.
-- React command center with scenario controls, mission history, cancellation and audit timeline; single-outage and multi-action benchmark scripts; Docker configuration and CI.
+- React command center with a simulation-state dependency diagram, initial/current comparison, scenario controls, mission history, cancellation, action and event timelines, and audit log; single-outage and multi-action benchmark scripts; Docker configuration and CI.
 
 ## Limits and remaining work
 
@@ -19,4 +19,4 @@ Remaining DARKSTART work includes richer simulated environments and incident dyn
 
 ## Verification
 
-`pytest -q`: 22 passed. `ruff check .`: passed. `npm run build --prefix frontend`: passed. `python -m benchmarks.scenarios`: ten of ten two-outage baseline runs succeeded, and the three resource/error/timeout scenarios produced the expected failed outcomes with partial state retained. These results do not demonstrate real-world performance.
+`pytest -q`: 22 passed. `ruff check .`: passed. `npm run build --prefix frontend`: passed. `python -m benchmarks.scenarios`: ten of ten two-outage baseline runs succeeded, and the three resource/error/timeout scenarios produced the expected failed outcomes with partial state retained. Frontend build and browser interactions were verified after the command-center redesign, including a successful two-outage mission. One UI test during a concurrent frontend build timed out at the existing one-second action deadline; the failure was correctly recorded. These results do not demonstrate real-world performance.
