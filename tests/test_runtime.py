@@ -59,7 +59,7 @@ def test_timeout_does_not_mutate_world(tmp_path):
 def test_cancellation_during_execution_discards_result(tmp_path, monkeypatch):
     runtime = setup_runtime(tmp_path)
     report = runtime.create(1)
-    def executor(action, decision, world, timeout, interrupted):
+    def executor(action, decision, world, timeout, interrupted, fault_mode):
         runtime.cancel(report.id)
         assert interrupted()
         return ("interrupted",)

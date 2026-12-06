@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from backend.core.models import ScenarioConfig
 from backend.core.ownership import single_runtime
 from backend.core.persistence import ReportStore
 from backend.core.runtime import MissionRuntime
@@ -29,6 +30,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 
 class RunRequest(BaseModel):
     seed: int = 0
+    scenario: ScenarioConfig = ScenarioConfig()
 
 
 @app.get("/api/health")
@@ -39,7 +41,7 @@ def api_health():
 @app.post("/api/missions", status_code=202)
 def create_mission(request: RunRequest, http: Request):
     runtime: MissionRuntime = http.app.state.runtime
-    report = runtime.create(request.seed)
+    report = runtime.create(request.seed, request.scenario)
     runtime.start(report.id)
     return report
 

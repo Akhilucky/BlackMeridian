@@ -45,3 +45,26 @@ The benchmark runs ten seeded deterministic scenarios and writes `benchmark-resu
 ## Architecture
 
 AXIOM plans against a snapshot; DEADBOLT authorizes each proposed action; VECTOR executes the simulated capability; BADLANDS owns simulated state; SPECTER computes dependent service health. SQLAlchemy atomically checkpoints the mission and audit throughout execution. Simulated actions run in a separate process with a one-second deadline. A host-local lock prevents overlapping configured runtimes; multi-host execution is unsupported. See [architecture](docs/architecture/overview.md), [decision record](docs/decisions/0001-modular-monolith.md), and [status](docs/STATUS.md).
+
+## Multi-action scenarios and failure injection
+
+The scenario contains two simulated power sources. The default mission fails one; choose two outages for a two-action plan. The deterministic planner repairs failed sources in identifier order, five simulated minutes and one repair unit per action. Every action is authorized against the current checkpoint. If resources run out, DEADBOLT denies the next action and the mission fails with earlier committed repairs retained.
+
+With the API stopped, try:
+
+```sh
+python -m backend --seed 7 --outages 2 --repair-units 2
+python -m backend --seed 7 --outages 2 --repair-units 1
+python -m backend --seed 7 --outages 2 --repair-units 2 --fault error --fault-action 2
+python -m backend --seed 7 --outages 2 --repair-units 2 --fault timeout --fault-action 2
+```
+
+The command center offers the same choices. For the API, POST a request such as:
+
+```json
+{"seed": 7, "scenario": {"outage_count": 2, "repair_units": 2, "fault_mode": "error", "fault_action": 2}}
+```
+
+`fault_mode` is `none`, `error`, or `timeout`; an error or timeout requires a one-based `fault_action` within the planned outage count. With `none`, omit `fault_action` or set it to null. Faults are deterministic simulation experiments, stored with the mission, and take effect only if that action reaches execution. The injected error or delay happens after the isolated child changes its private world copy, before it returns; the failed action's changes are discarded. There are no automatic retries after a reported error or timeout. An interrupted but uncommitted action is reauthorized and attempted again after restart, including its configured fault. The audit's `fault_armed` entry records an attempt before child execution, so an interruption may result in more than one such entry.
+
+Run `python -m benchmarks.scenarios` for ten two-outage baseline runs plus resource exhaustion, error, and timeout cases. It writes `scenario-benchmark-results.json` with per-run outcomes and host-dependent total latency. This is a simulated reliability exercise, not a model comparison or real-world performance test.

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from backend.axiom.planner import DeterministicPlanner
 from backend.badlands.world import blackout
 from backend.core.mission import OBJECTIVE
-from backend.core.models import Action, MissionEvaluation, MissionReport, PolicyDecision, WorldState, uid
+from backend.core.models import Action, MissionEvaluation, MissionReport, PolicyDecision, ScenarioConfig, WorldState, uid
 from backend.core.persistence import ReportStore
 from backend.deadbolt.policy import authorize
 from backend.specter.telemetry import health
@@ -17,11 +17,12 @@ from backend.vector.registry import REGISTRY
 TERMINAL = {"completed", "failed", "cancelled"}
 
 
-def new_mission(seed: int) -> MissionReport:
+def new_mission(seed: int, scenario: ScenarioConfig | None = None) -> MissionReport:
+    scenario = scenario or ScenarioConfig()
     mission_id = uid()
-    world, failure = blackout(seed)
+    world, failure = blackout(seed, scenario.outage_count, scenario.repair_units)
     actions = DeterministicPlanner().plan(mission_id, world.model_copy(deep=True))
-    return MissionReport(id=mission_id, seed=seed, objective=OBJECTIVE, status="queued",
+    return MissionReport(id=mission_id, seed=seed, scenario=scenario, objective=OBJECTIVE, status="queued",
         initial_state=world.model_copy(deep=True), detected_failure=list(world.active_incidents),
         plan=actions, policy_decisions=[], events=[failure], final_state=world,
         health=health(world), evaluation=MissionEvaluation(success=False, recovery_time=0,
@@ -44,12 +45,17 @@ def evaluate(report: MissionReport, status: str, error: str | None = None) -> No
         report.status = "failed"
 
 
-def _child(action_json: str, decision_json: str, world_json: str, connection) -> None:
+def _child(action_json: str, decision_json: str, world_json: str, connection, fault_mode: str) -> None:
     try:
         action = Action.model_validate_json(action_json)
         decision = PolicyDecision.model_validate_json(decision_json)
         world = WorldState.model_validate_json(world_json)
         event = execute(action, decision, world)
+        # Faults occur after mutating the child copy, before its result can be committed.
+        if fault_mode == "error":
+            raise RuntimeError("injected simulated action failure")
+        if fault_mode == "timeout":
+            time.sleep(10)
         connection.send(("ok", action.model_dump_json(), world.model_dump_json(), event.model_dump_json()))
     except Exception as exc:
         connection.send(("error", f"{type(exc).__name__}: {exc}"))
@@ -58,12 +64,12 @@ def _child(action_json: str, decision_json: str, world_json: str, connection) ->
 
 
 def isolated_execute(action: Action, decision: PolicyDecision, world: WorldState,
-                     timeout: float, interrupted: Callable[[], bool]):
+                     timeout: float, interrupted: Callable[[], bool], fault_mode: str = "none"):
     """Discard all child state on timeout or cancellation; no external effects are supported."""
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(target=_child, args=(action.model_dump_json(), decision.model_dump_json(),
-                                                   world.model_dump_json(), sender))
+                                                   world.model_dump_json(), sender, fault_mode))
     process.start()
     sender.close()
     deadline = time.monotonic() + timeout
@@ -98,9 +104,9 @@ class MissionRuntime:
         self._lock = threading.Lock()
         self._threads: dict[str, threading.Thread] = {}
 
-    def create(self, seed: int) -> MissionReport:
-        report = new_mission(seed)
-        entries = [("mission_created", {"seed": seed}),
+    def create(self, seed: int, scenario: ScenarioConfig | None = None) -> MissionReport:
+        report = new_mission(seed, scenario)
+        entries = [("mission_created", {"seed": seed, "scenario": report.scenario.model_dump()}),
                    ("simulation_failure", report.events[0].model_dump(mode="json"))]
         entries.extend(("action_proposed", action.model_dump(mode="json")) for action in report.plan)
         self.store.create_job(report, entries)
@@ -184,7 +190,19 @@ class MissionRuntime:
             def interrupted() -> bool:
                 current_job = self.store.job(mission_id)
                 return self.shutdown.is_set() or current_job is None or current_job[0].status in TERMINAL
-            result = isolated_execute(action, decision, report.final_state, timeout, interrupted)
+            action_number = report.plan.index(action) + 1
+            fault_mode = (report.scenario.fault_mode
+                          if report.scenario.fault_action == action_number else "none")
+            if fault_mode != "none":
+                if not self.store.checkpoint(report, version, [("fault_armed", {
+                    "action_id": action.id, "action_number": action_number, "mode": fault_mode})]):
+                    continue
+                current = self.store.job(mission_id)
+                if current is None or current[0].status in TERMINAL:
+                    return
+                report, version = current
+                action = report.plan[action_number - 1]
+            result = isolated_execute(action, decision, report.final_state, timeout, interrupted, fault_mode)
             if result[0] == "interrupted":
                 return
             if result[0] == "ok":

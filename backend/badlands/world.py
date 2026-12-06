@@ -4,15 +4,18 @@ import random
 from backend.core.models import Entity, SimulationEvent, WorldState
 
 
-def blackout(seed: int) -> tuple[WorldState, SimulationEvent]:
+def blackout(seed: int, outage_count: int = 1, repair_units: int = 3) -> tuple[WorldState, SimulationEvent]:
     entities = [Entity(id="grid-a", kind="power_source"),
                 Entity(id="grid-b", kind="power_source"),
                 Entity(id="hospital", kind="facility", depends_on="grid-a", critical=True),
                 Entity(id="water", kind="facility", depends_on="grid-b", critical=True),
                 Entity(id="housing", kind="facility", depends_on="grid-a")]
-    world = WorldState(entities=entities)
-    source = random.Random(seed).choice(["grid-a", "grid-b"])
-    next(e for e in world.entities if e.id == source).healthy = False
-    world.active_incidents.append(source)
+    if outage_count not in (1, 2) or not 0 <= repair_units <= 3:
+        raise ValueError("invalid simulation configuration")
+    world = WorldState(entities=entities, resources={"repair_units": repair_units})
+    sources = random.Random(seed).sample(["grid-a", "grid-b"], outage_count)
+    for source in sources:
+        next(e for e in world.entities if e.id == source).healthy = False
+        world.active_incidents.append(source)
     return world, SimulationEvent(simulation_time=0, event_type="power_failure",
-                                  affected_entities=[source], state_changes={"healthy": False})
+                                  affected_entities=sources, state_changes={"healthy": False})

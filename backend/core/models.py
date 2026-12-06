@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 def uid() -> str:
@@ -77,12 +77,29 @@ class MissionEvaluation(BaseModel):
     error_details: list[str]
 
 
+class ScenarioConfig(BaseModel):
+    """Trusted simulation configuration; action numbers are one-based plan positions."""
+    outage_count: int = Field(default=1, ge=1, le=2, strict=True)
+    repair_units: int = Field(default=3, ge=0, le=3, strict=True)
+    fault_mode: Literal["none", "error", "timeout"] = "none"
+    fault_action: int | None = Field(default=None, ge=1, le=2, strict=True)
+
+    @model_validator(mode="after")
+    def validate_fault(self):
+        if self.fault_mode == "none" and self.fault_action is not None:
+            raise ValueError("fault_action requires a fault mode")
+        if self.fault_mode != "none" and (self.fault_action is None or self.fault_action > self.outage_count):
+            raise ValueError("fault_action must identify an action in the plan")
+        return self
+
+
 class MissionReport(BaseModel):
     id: str = Field(default_factory=uid)
     objective: str
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
     created_at: datetime = Field(default_factory=now)
     seed: int
+    scenario: ScenarioConfig = Field(default_factory=ScenarioConfig)
     initial_state: WorldState
     detected_failure: list[str]
     plan: list[Action]
