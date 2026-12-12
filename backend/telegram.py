@@ -6,9 +6,11 @@ import json
 import logging
 import os
 import re
+import ssl
 import threading
 import uuid
 
+import certifi
 from sqlalchemy.exc import IntegrityError
 
 from backend.core.runtime import MissionRuntime
@@ -33,18 +35,25 @@ class TelegramClient:
     def call(self, method: str, payload: dict):
         if method not in {"getUpdates", "sendMessage", "getMe"}:
             raise TelegramError("Unsupported Telegram method")
-        connection = http.client.HTTPSConnection("api.telegram.org", 443, timeout=15)
+        context = ssl.create_default_context(cafile=certifi.where())
+        connection = http.client.HTTPSConnection("api.telegram.org", 443, timeout=15, context=context)
         try:
             connection.request("POST", f"/bot{self._token}/{method}",
                                body=json.dumps(payload), headers={"Content-Type": "application/json"})
             response = connection.getresponse()
             raw = response.read(262145)
+            if response.status in (401, 404):
+                raise TelegramError("Telegram rejected the bot token. Check the current token from BotFather.")
+            if response.status == 409:
+                raise TelegramError("Telegram reports another bot consumer or a configured webhook.")
             if response.status != 200 or len(raw) > 262144:
-                raise TelegramError("Telegram request failed")
+                raise TelegramError("Telegram request failed. Try again later.")
             data = json.loads(raw)
             if not isinstance(data, dict) or data.get("ok") is not True:
                 raise TelegramError("Telegram request failed")
             return data.get("result")
+        except ssl.SSLCertVerificationError as exc:
+            raise TelegramError("Could not verify Telegram's HTTPS certificate.") from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
             # Never include request URLs or raw exception text: the token is in the URL.
             raise TelegramError("Telegram unavailable or returned an invalid response") from exc

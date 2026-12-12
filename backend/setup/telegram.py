@@ -70,8 +70,11 @@ def main() -> None:
         if not update_ids:
             raise TelegramError("Pairing updates have no valid update identifiers")
         start_offset = max(update_ids) + 1
-    except (TelegramError, ValueError):
-        raise SystemExit("Pairing failed. Check your token, bot, network, and that no other bot consumer or webhook is active; then retry.") from None
+    except ValueError:
+        raise SystemExit("Pairing failed: the token format is invalid. Paste the current token from BotFather without extra text.") from None
+    except TelegramError as exc:
+        # TelegramError contains only messages authored by this application, never the token.
+        raise SystemExit(f"Pairing failed: {exc}") from None
     print("A private account sent the pairing code. Only approve if you sent that message.")
     if input("Pair this account and start the local API? [y/N] ").strip().lower() != "y":
         raise SystemExit("Pairing cancelled; no credentials were saved.")

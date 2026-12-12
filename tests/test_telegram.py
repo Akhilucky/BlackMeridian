@@ -61,7 +61,9 @@ def test_telegram_client_uses_fixed_destination_and_sanitizes_errors(monkeypatch
         status = 200
         def read(self, length): return json.dumps({"ok": True, "result": []}).encode()
     class Connection:
-        def __init__(self, host, port, timeout): calls["host"] = host, port, timeout
+        def __init__(self, host, port, timeout, context):
+            calls["host"] = host, port, timeout
+            calls["context"] = context
         def request(self, method, path, body, headers): calls["request"] = method, path, json.loads(body)
         def getresponse(self): return Response()
         def close(self): pass
@@ -69,6 +71,9 @@ def test_telegram_client_uses_fixed_destination_and_sanitizes_errors(monkeypatch
     client = TelegramClient(token)
     assert client.call("getUpdates", {"timeout": 0}) == []
     assert calls["host"] == ("api.telegram.org", 443, 15)
+    import ssl
+    assert calls["context"].verify_mode == ssl.CERT_REQUIRED
+    assert calls["context"].check_hostname
     assert calls["request"][0] == "POST"
     assert calls["request"][1] == f"/bot{token}/getUpdates"
     with pytest.raises(TelegramError):
@@ -121,3 +126,18 @@ def test_bridge_starts_after_pairing_updates(tmp_path, monkeypatch):
     client.bridge = bridge
     bridge._poll()
     assert runtime.store.all_jobs() == []
+
+
+@pytest.mark.parametrize(("status", "message"), [(401, "token"), (409, "consumer")])
+def test_safe_telegram_status_diagnostics(monkeypatch, status, message):
+    class Response:
+        def __init__(self): self.status = status
+        def read(self, length): return b'{}'
+    class Connection:
+        def __init__(self, *args, **kwargs): pass
+        def request(self, *args, **kwargs): pass
+        def getresponse(self): return Response()
+        def close(self): pass
+    monkeypatch.setattr("backend.telegram.http.client.HTTPSConnection", Connection)
+    with pytest.raises(TelegramError, match=message):
+        TelegramClient("12345:" + "a" * 30).call("getMe", {})
