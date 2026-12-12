@@ -1,0 +1,182 @@
+"""Opt-in private Telegram bridge for the existing simulated mission runtime."""
+import argparse
+import hashlib
+import http.client
+import json
+import logging
+import os
+import re
+import threading
+import uuid
+
+from sqlalchemy.exc import IntegrityError
+
+from backend.core.runtime import MissionRuntime
+
+logger = logging.getLogger(__name__)
+HELP = ("BLACKMERIDIAN / simulated missions only\n"
+        "Send: Restore simulated power\n"
+        "Commands: /status, /help\n"
+        "Web research, code changes, external systems and voice are not connected.")
+
+
+class TelegramError(Exception):
+    pass
+
+
+class TelegramClient:
+    def __init__(self, token: str):
+        if not re.fullmatch(r"[0-9]{5,20}:[A-Za-z0-9_-]{20,100}", token):
+            raise ValueError("Invalid Telegram bot token format")
+        self._token = token
+
+    def call(self, method: str, payload: dict):
+        if method not in {"getUpdates", "sendMessage"}:
+            raise TelegramError("Unsupported Telegram method")
+        connection = http.client.HTTPSConnection("api.telegram.org", 443, timeout=15)
+        try:
+            connection.request("POST", f"/bot{self._token}/{method}",
+                               body=json.dumps(payload), headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            raw = response.read(262145)
+            if response.status != 200 or len(raw) > 262144:
+                raise TelegramError("Telegram request failed")
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("ok") is not True:
+                raise TelegramError("Telegram request failed")
+            return data.get("result")
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # Never include request URLs or raw exception text: the token is in the URL.
+            raise TelegramError("Telegram unavailable or returned an invalid response") from exc
+        finally:
+            connection.close()
+
+
+def authorized_text(update: dict, chat_id: int) -> str | None:
+    message = update.get("message")
+    if not isinstance(message, dict):
+        return None
+    chat, sender = message.get("chat"), message.get("from")
+    if not isinstance(chat, dict) or not isinstance(sender, dict):
+        return None
+    if chat.get("type") != "private" or chat.get("id") != chat_id or sender.get("id") != chat_id:
+        return None
+    text = message.get("text")
+    return text.strip() if isinstance(text, str) and 0 < len(text) <= 200 else None
+
+
+class TelegramBridge:
+    def __init__(self, runtime: MissionRuntime, client: TelegramClient, chat_id: int, bot_identity: str):
+        self.runtime = runtime
+        self.client = client
+        self.chat_id = chat_id
+        # Identity is a one-way fingerprint, not the token itself.
+        self.namespace = uuid.uuid5(uuid.NAMESPACE_URL, "blackmeridian-telegram:" + bot_identity)
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def handle(self, update: dict) -> str | None:
+        update_id = update.get("update_id")
+        if not isinstance(update_id, int) or isinstance(update_id, bool) or update_id < 0:
+            return None
+        text = authorized_text(update, self.chat_id)
+        if text is None:
+            return None
+        if text.lower() in ("/start", "/help"):
+            return HELP
+        if text.lower() == "/status":
+            missions = sorted(self.runtime.store.all_jobs(), key=lambda r: r.created_at, reverse=True)
+            if not missions:
+                return "No simulated missions yet. Send: Restore simulated power"
+            report = missions[0]
+            return f"Latest simulated mission: {report.status}. ID: {report.id}."
+        # Deterministic mission IDs and the job's primary key prevent duplicate
+        # execution if Telegram redelivers an update or the process restarts.
+        mission_id = str(uuid.uuid5(self.namespace, str(update_id)))
+        existing = self.runtime.store.job(mission_id)
+        if existing is None:
+            try:
+                report = self.runtime.create(0, objective=text, planner="baseline", mission_id=mission_id)
+            except ValueError:
+                return HELP
+            except IntegrityError:
+                existing = self.runtime.store.job(mission_id)
+                if existing is None:
+                    raise
+                report = existing[0]
+        else:
+            report = existing[0]
+        if report.status in ("queued", "running"):
+            self.runtime.start(report.id)
+        return f"Simulated mission {report.id}: {report.status}. Send /status for the latest result."
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self._poll, name="telegram-bridge", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=16)
+
+    def _poll(self) -> None:
+        offset = None
+        while not self.stop_event.is_set():
+            try:
+                payload = {"timeout": 10, "allowed_updates": ["message"]}
+                if offset is not None:
+                    payload["offset"] = offset
+                updates = self.client.call("getUpdates", payload)
+                if not isinstance(updates, list):
+                    raise TelegramError("Invalid update list")
+                for update in updates:
+                    if self.stop_event.is_set():
+                        return
+                    if not isinstance(update, dict) or not isinstance(update.get("update_id"), int):
+                        continue
+                    reply = self.handle(update)
+                    if reply is not None:
+                        self.client.call("sendMessage", {"chat_id": self.chat_id, "text": reply})
+                    offset = update["update_id"] + 1
+            except Exception:
+                # Avoid printing exceptions, URLs, message content, or credentials.
+                logger.warning("Telegram bridge request failed; retrying")
+                self.stop_event.wait(5)
+
+
+def configured_bridge(runtime: MissionRuntime) -> TelegramBridge | None:
+    if os.getenv("BLACKMERIDIAN_TELEGRAM_ENABLED", "0") != "1":
+        return None
+    token = os.getenv("BLACKMERIDIAN_TELEGRAM_BOT_TOKEN", "")
+    raw_chat_id = os.getenv("BLACKMERIDIAN_TELEGRAM_CHAT_ID", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", raw_chat_id):
+        raise ValueError("Telegram requires an explicitly configured positive private chat ID")
+    client = TelegramClient(token)
+    identity = hashlib.sha256(token.encode()).hexdigest()
+    return TelegramBridge(runtime, client, int(raw_chat_id), identity)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Identify private Telegram chat IDs without printing message text")
+    parser.add_argument("--identify", action="store_true", required=True)
+    parser.parse_args()
+    client = TelegramClient(os.environ.get("BLACKMERIDIAN_TELEGRAM_BOT_TOKEN", ""))
+    try:
+        updates = client.call("getUpdates", {"timeout": 0, "allowed_updates": ["message"]})
+    except TelegramError:
+        raise SystemExit("Could not contact Telegram. Check your token and network connection.") from None
+    ids = set()
+    for update in updates if isinstance(updates, list) else []:
+        message = update.get("message", {}) if isinstance(update, dict) else {}
+        chat = message.get("chat", {}) if isinstance(message, dict) else {}
+        sender = message.get("from", {}) if isinstance(message, dict) else {}
+        if isinstance(chat, dict) and isinstance(sender, dict) and chat.get("type") == "private" and chat.get("id") == sender.get("id") and isinstance(chat.get("id"), int):
+            ids.add(chat["id"])
+    if ids:
+        print("Private chat IDs in pending updates:", *sorted(ids))
+    else:
+        print("No pending private messages. Send your bot /start and retry.")
+
+
+if __name__ == "__main__":
+    main()

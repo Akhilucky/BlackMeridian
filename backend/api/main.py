@@ -1,13 +1,17 @@
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from backend.axiom.model import PlanningError
 
 from backend.core.models import ScenarioConfig
 from backend.core.ownership import single_runtime
 from backend.core.persistence import ReportStore
 from backend.core.runtime import MissionRuntime
+from backend.telegram import configured_bridge
 
 
 @asynccontextmanager
@@ -16,10 +20,15 @@ async def lifespan(app: FastAPI):
     with single_runtime(str(store.engine.url)):
         runtime = MissionRuntime(store)
         app.state.runtime = runtime
+        bridge = configured_bridge(runtime)
         runtime.resume()
+        if bridge:
+            bridge.start()
         try:
             yield
         finally:
+            if bridge:
+                bridge.stop()
             runtime.stop()
 
 
@@ -30,7 +39,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 
 class RunRequest(BaseModel):
     seed: int = 0
-    scenario: ScenarioConfig = ScenarioConfig()
+    scenario: ScenarioConfig = Field(default_factory=ScenarioConfig)
+    objective: str | None = Field(default=None, min_length=1, max_length=200)
+    planner: Literal["baseline", "mock", "ollama"] = "baseline"
 
 
 @app.get("/api/health")
@@ -41,7 +52,12 @@ def api_health():
 @app.post("/api/missions", status_code=202)
 def create_mission(request: RunRequest, http: Request):
     runtime: MissionRuntime = http.app.state.runtime
-    report = runtime.create(request.seed, request.scenario)
+    try:
+        report = runtime.create(request.seed, request.scenario, request.objective, request.planner)
+    except PlanningError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     runtime.start(report.id)
     return report
 

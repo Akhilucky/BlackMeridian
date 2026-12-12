@@ -3,3 +3,5 @@
 .scenario-meta{margin:-4px 21px 16px;color:#809589;font:8px/1.6 "SFMono-Regular",Consolas,monospace;letter-spacing:.05em}.scenario-meta span{color:#52695b}.event-row{grid-template-columns:65px 1fr 1fr}.decision-reason{margin-top:5px;color:#d9a587;text-transform:none;letter-spacing:0;max-width:125px;line-height:1.4}.segmented{flex-wrap:wrap}
 
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+.command-entry{padding:0 22px 18px}.command-entry label{display:block;color:#83988b;font:9px "SFMono-Regular",Consolas,monospace;letter-spacing:.11em}.command-entry input{display:block;width:100%;margin-top:8px;background:#101a18;border:1px solid #35473f;color:#dbe7dc;padding:11px 9px;font:11px "SFMono-Regular",Consolas,monospace}.command-entry p{margin-top:7px;color:#82968a;font-size:10px;line-height:1.5}

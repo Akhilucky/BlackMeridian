@@ -4,6 +4,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from backend.axiom.commands import validate_objective
+from backend.axiom.model import MockModel, OllamaModel, model_plan
 from backend.axiom.planner import DeterministicPlanner
 from backend.badlands.world import blackout
 from backend.core.mission import OBJECTIVE
@@ -17,12 +19,21 @@ from backend.vector.registry import REGISTRY
 TERMINAL = {"completed", "failed", "cancelled"}
 
 
-def new_mission(seed: int, scenario: ScenarioConfig | None = None) -> MissionReport:
+def new_mission(seed: int, scenario: ScenarioConfig | None = None,
+                objective: str | None = None, planner: str = "baseline",
+                mission_id: str | None = None) -> MissionReport:
     scenario = scenario or ScenarioConfig()
-    mission_id = uid()
-    world, failure = blackout(seed, scenario.outage_count, scenario.repair_units)
-    actions = DeterministicPlanner().plan(mission_id, world.model_copy(deep=True))
-    return MissionReport(id=mission_id, seed=seed, scenario=scenario, objective=OBJECTIVE, status="queued",
+    objective = validate_objective(objective) if objective is not None else OBJECTIVE
+    mission_id = mission_id or uid()
+    world, failure = blackout(seed, scenario.outage_count, scenario.repair_units, scenario.profile)
+    if planner == "baseline":
+        actions = DeterministicPlanner().plan(mission_id, world.model_copy(deep=True))
+    elif planner in ("mock", "ollama"):
+        adapter = MockModel() if planner == "mock" else OllamaModel()
+        actions = model_plan(adapter, objective, world, mission_id)
+    else:
+        raise ValueError("Unknown planner")
+    return MissionReport(id=mission_id, seed=seed, scenario=scenario, planner=planner, objective=objective, status="queued",
         initial_state=world.model_copy(deep=True), detected_failure=list(world.active_incidents),
         plan=actions, policy_decisions=[], events=[failure], final_state=world,
         health=health(world), evaluation=MissionEvaluation(success=False, recovery_time=0,
@@ -104,9 +115,12 @@ class MissionRuntime:
         self._lock = threading.Lock()
         self._threads: dict[str, threading.Thread] = {}
 
-    def create(self, seed: int, scenario: ScenarioConfig | None = None) -> MissionReport:
-        report = new_mission(seed, scenario)
-        entries = [("mission_created", {"seed": seed, "scenario": report.scenario.model_dump()}),
+    def create(self, seed: int, scenario: ScenarioConfig | None = None,
+               objective: str | None = None, planner: str = "baseline",
+               mission_id: str | None = None) -> MissionReport:
+        report = new_mission(seed, scenario, objective, planner, mission_id)
+        entries = [("mission_created", {"seed": seed, "scenario": report.scenario.model_dump(),
+                                                   "objective": report.objective, "planner": report.planner}),
                    ("simulation_failure", report.events[0].model_dump(mode="json"))]
         entries.extend(("action_proposed", action.model_dump(mode="json")) for action in report.plan)
         self.store.create_job(report, entries)

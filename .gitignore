@@ -9,3 +9,5 @@ node_modules/
 frontend/dist/
 benchmark-results.json
 scenario-benchmark-results.json
+
+planner-benchmark-results.json
