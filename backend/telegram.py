@@ -31,7 +31,7 @@ class TelegramClient:
         self._token = token
 
     def call(self, method: str, payload: dict):
-        if method not in {"getUpdates", "sendMessage"}:
+        if method not in {"getUpdates", "sendMessage", "getMe"}:
             raise TelegramError("Unsupported Telegram method")
         connection = http.client.HTTPSConnection("api.telegram.org", 443, timeout=15)
         try:
@@ -66,10 +66,12 @@ def authorized_text(update: dict, chat_id: int) -> str | None:
 
 
 class TelegramBridge:
-    def __init__(self, runtime: MissionRuntime, client: TelegramClient, chat_id: int, bot_identity: str):
+    def __init__(self, runtime: MissionRuntime, client: TelegramClient, chat_id: int, bot_identity: str,
+                 initial_offset: int | None = None):
         self.runtime = runtime
         self.client = client
         self.chat_id = chat_id
+        self.initial_offset = initial_offset
         # Identity is a one-way fingerprint, not the token itself.
         self.namespace = uuid.uuid5(uuid.NAMESPACE_URL, "blackmeridian-telegram:" + bot_identity)
         self.stop_event = threading.Event()
@@ -81,6 +83,8 @@ class TelegramBridge:
             return None
         text = authorized_text(update, self.chat_id)
         if text is None:
+            return None
+        if text.startswith("/pair "):
             return None
         if text.lower() in ("/start", "/help"):
             return HELP
@@ -120,7 +124,7 @@ class TelegramBridge:
             self.thread.join(timeout=16)
 
     def _poll(self) -> None:
-        offset = None
+        offset = self.initial_offset
         while not self.stop_event.is_set():
             try:
                 payload = {"timeout": 10, "allowed_updates": ["message"]}
@@ -153,7 +157,10 @@ def configured_bridge(runtime: MissionRuntime) -> TelegramBridge | None:
         raise ValueError("Telegram requires an explicitly configured positive private chat ID")
     client = TelegramClient(token)
     identity = hashlib.sha256(token.encode()).hexdigest()
-    return TelegramBridge(runtime, client, int(raw_chat_id), identity)
+    offset = os.getenv("BLACKMERIDIAN_TELEGRAM_START_OFFSET", "")
+    if offset and not re.fullmatch(r"[0-9]{1,20}", offset):
+        raise ValueError("Invalid Telegram starting offset")
+    return TelegramBridge(runtime, client, int(raw_chat_id), identity, int(offset) if offset else None)
 
 
 def main() -> None:

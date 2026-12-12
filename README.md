@@ -87,7 +87,24 @@ The latter compares three seeds for the deterministic baseline and offline mock.
 
 The Telegram bridge is **off by default**. When enabled it polls Telegram's Bot API and accepts text only from one explicitly configured private chat and its matching sender ID. It can answer `/help` and `/status`, and accept the same limited recovery text listed above. It uses the baseline planner for Telegram missions. It cannot browse, edit code, control external infrastructure, or process voice. Replies and messages travel through Telegram; do not send secrets to the bot. A stable mission ID prevents a redelivered update from launching a duplicate simulation, though a reply can be repeated after a connection failure. The bridge uses long polling and does not support an existing webhook or multiple running consumers for the same bot.
 
-To set it up:
+### Guided setup (recommended)
+
+1. Create your bot with [BotFather](https://core.telegram.org/bots/tutorial). Keep its token private; do not paste it into a chat.
+2. Stop any already-running BLACKMERIDIAN API. Open Terminal on your Mac and run:
+
+   ```sh
+   cd /Users/akhileshkumaravel/Documents/ChatGPT/BlackMer
+   python3 -m backend.setup.telegram
+   ```
+
+3. Paste the token into the hidden terminal prompt. The setup contacts Telegram, shows your bot's username, and prints a unique pairing command. From your phone, open that bot in Telegram and send the command exactly as shown.
+4. Press Enter in the Mac terminal. When asked, enter `y` only if you sent the pairing message yourself. Keep the terminal open while using the bot. Send `/help`, then `Restore simulated power` and `/status`.
+
+The token and chat ID are kept in the running process environment, not saved by the setup tool. The guided setup starts processing after the pairing updates, so messages that were pending during pairing are not executed as missions. When you stop the process, repeat setup to reconnect. If port 8000 is already in use, stop the existing API before running setup. If Telegram reports failure, ensure no other bot consumer or webhook is active. No real bot has been tested yet; the pairing flow and bot transport are covered by fakes.
+
+### Manual environment setup
+
+To configure the same bridge manually:
 
 1. Create a bot through [Telegram's BotFather tutorial](https://core.telegram.org/bots/tutorial). Keep its token private; treat it like a password and do not paste it into a chat or commit it.
 2. With the BLACKMERIDIAN API and any other bot consumer stopped, set `BLACKMERIDIAN_TELEGRAM_BOT_TOKEN` securely in your local process environment. Open your bot in Telegram and send `/start`.

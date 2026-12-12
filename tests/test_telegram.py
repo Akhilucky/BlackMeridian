@@ -36,6 +36,7 @@ def test_redelivery_and_restart_do_not_create_duplicate_missions(tmp_path, monke
     assert len(store.all_jobs()) == 1
     assert started == [mission_id, mission_id, mission_id]
     assert bridge.handle(update(number=43, chat=124)) is None
+    assert bridge.handle(update(number=46, text="/pair 0123456789abcdef")) is None
     assert bridge.handle(update(number=44, text="delete all files")).startswith("BLACKMERIDIAN")
     assert len(store.all_jobs()) == 1
     assert mission_id in bridge.handle(update(number=45, text="/status"))
@@ -105,3 +106,18 @@ def test_poll_only_replies_to_authorized_private_chat(tmp_path, monkeypatch):
     assert len(client.sent) == 1 and client.sent[0]["chat_id"] == 123
     assert len(runtime.store.all_jobs()) == 1
     assert "Simulated mission" in client.sent[0]["text"]
+
+
+def test_bridge_starts_after_pairing_updates(tmp_path, monkeypatch):
+    runtime = MissionRuntime(ReportStore(f"sqlite:///{tmp_path}/offset.db"))
+    class Client:
+        def __init__(self): self.bridge = None
+        def call(self, method, payload):
+            assert method == "getUpdates" and payload["offset"] == 23
+            self.bridge.stop_event.set()
+            return []
+    client = Client()
+    bridge = TelegramBridge(runtime, client, 123, "identity", initial_offset=23)
+    client.bridge = bridge
+    bridge._poll()
+    assert runtime.store.all_jobs() == []
