@@ -14,12 +14,14 @@ import certifi
 from sqlalchemy.exc import IntegrityError
 
 from backend.core.runtime import MissionRuntime
+from backend.deadbolt.policy import authorize_research
+from backend.research.wikipedia import ResearchError, ResearchLimiter, search
 
 logger = logging.getLogger(__name__)
-HELP = ("BLACKMERIDIAN / simulated missions only\n"
-        "Send: Restore simulated power\n"
-        "Commands: /status, /help\n"
-        "Web research, code changes, external systems and voice are not connected.")
+HELP = ("BLACKMERIDIAN / private assistant\n"
+        "Ask a question or send /research <topic> for Wikipedia passages and links.\n"
+        "Simulations: Restore simulated power; /status; /mission <id>.\n"
+        "Project creation, code changes, external systems and voice are not connected.")
 
 
 class TelegramError(Exception):
@@ -81,6 +83,7 @@ class TelegramBridge:
         self.client = client
         self.chat_id = chat_id
         self.initial_offset = initial_offset
+        self.research_limiter = ResearchLimiter()
         # Identity is a one-way fingerprint, not the token itself.
         self.namespace = uuid.uuid5(uuid.NAMESPACE_URL, "blackmeridian-telegram:" + bot_identity)
         self.stop_event = threading.Event()
@@ -103,6 +106,45 @@ class TelegramBridge:
                 return "No simulated missions yet. Send: Restore simulated power"
             report = missions[0]
             return f"Latest simulated mission: {report.status}. ID: {report.id}."
+        if text.lower().startswith("/mission "):
+            try:
+                mission_id = str(uuid.UUID(text[9:].strip()))
+            except ValueError:
+                return "Send /mission followed by a full mission ID."
+            job = self.runtime.store.job(mission_id)
+            if job is None:
+                return "Simulated mission not found."
+            report = job[0]
+            return (f"Simulated mission {report.id}: {report.status}. "
+                    f"Time: {report.evaluation.recovery_time} simulated minutes; "
+                    f"repair units used: {report.evaluation.resource_cost}.")
+        is_question = bool(re.match(r"^(?:what|who|where|when|why|how|which|is|are|can|explain)\b", text, re.I)) or text.endswith("?")
+        explicit = re.match(r"^/(?:research|ask)(?:\s+|$)(.*)$", text, re.I | re.S)
+        if explicit or is_question:
+            question = explicit.group(1).strip() if explicit else text
+            if not question:
+                return "Send /research followed by a question or topic."
+            if not self.research_limiter.allow():
+                return "Research limit reached. Please try again in a minute."
+            research_id = str(uuid.uuid4())
+            reference = f"research:{research_id}"
+            decision = authorize_research(research_id, question, frozenset({"research.wikipedia.read"}))
+            # Do not log the question; fail closed if its proposal and policy audit cannot be written.
+            self.runtime.store.record_audit(reference, [
+                ("research_proposed", {"provider": "en.wikipedia.org"}),
+                ("policy_decision", decision.model_dump(mode="json"))])
+            if not decision.allowed:
+                return "Research request denied by policy."
+            try:
+                result = search(question)
+            except ResearchError:
+                self.runtime.store.record_audit(reference, [("research_failed", {})])
+                return "Research is temporarily unavailable. Please try again later."
+            self.runtime.store.record_audit(reference, [("research_completed", {"sources": len(result.sources)})])
+            if not result.sources:
+                return "I couldn't find a matching English Wikipedia article. Try different wording."
+            return "Relevant English Wikipedia passages (not independently verified):\n\n" + "\n\n".join(
+                f"{source.title}: {source.excerpt}\nSource: {source.url}" for source in result.sources) + f"\n\nResearch ID: {research_id}"
         # Deterministic mission IDs and the job's primary key prevent duplicate
         # execution if Telegram redelivers an update or the process restarts.
         mission_id = str(uuid.uuid5(self.namespace, str(update_id)))

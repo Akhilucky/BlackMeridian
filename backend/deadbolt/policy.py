@@ -23,3 +23,15 @@ def authorize(action: Action, world: WorldState, permissions: frozenset[str],
         reason = "insufficient resources"
     return PolicyDecision(action_id=action.id, allowed=reason == "approved",
                           policy_id="darkstart.simulation.v1", reason=reason)
+
+
+def authorize_research(action_id: str, query: str, permissions: frozenset[str]) -> PolicyDecision:
+    """Authorize only the fixed, read-only Wikipedia capability."""
+    if "research.wikipedia.read" not in permissions:
+        reason = "missing permission"
+    elif not isinstance(query, str) or not query.strip() or len(query) > 200:
+        reason = "invalid research question"
+    else:
+        reason = "approved"
+    return PolicyDecision(action_id=action_id, allowed=reason == "approved",
+                          policy_id="darkstart.research.wikipedia.v1", reason=reason)

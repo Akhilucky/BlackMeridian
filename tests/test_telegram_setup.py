@@ -43,7 +43,8 @@ def test_interactive_setup_keeps_token_out_of_output(monkeypatch, capsys):
     monkeypatch.setattr(setup.getpass, "getpass", lambda prompt: token)
     monkeypatch.setattr(setup.secrets, "token_hex", lambda n: code)
     monkeypatch.setattr(setup, "TelegramClient", Client)
-    values = iter(["", "y"])
+    monkeypatch.setattr("sys.argv", ["telegram"] )
+    values = iter(["", "y", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(values))
     for name in ("BLACKMERIDIAN_TELEGRAM_BOT_TOKEN", "BLACKMERIDIAN_TELEGRAM_CHAT_ID",
                  "BLACKMERIDIAN_TELEGRAM_ENABLED", "BLACKMERIDIAN_TELEGRAM_START_OFFSET"):
@@ -61,3 +62,46 @@ def test_interactive_setup_keeps_token_out_of_output(monkeypatch, capsys):
 
 def test_pairing_ignores_non_ascii_message():
     assert pairing_chat([update(123, "/pair 🔒")], "abc") is None
+
+
+def test_saved_pairing_can_restart_without_pairing(monkeypatch):
+    from backend.setup import telegram as setup
+
+    token = "12345:" + "a" * 30
+    monkeypatch.setattr("sys.argv", ["telegram", "--start"])
+    monkeypatch.setattr(setup, "port_available", lambda: True)
+    monkeypatch.setattr(setup.credentials, "load", lambda: (token, 123))
+    class Client:
+        def __init__(self, supplied): assert supplied == token
+        def call(self, method, payload):
+            assert method == "getMe"
+            return {"username": "ExampleBot"}
+    monkeypatch.setattr(setup, "TelegramClient", Client)
+    started = []
+    monkeypatch.setattr(setup, "start_api", lambda saved, chat: started.append((saved, chat)))
+    setup.main()
+    assert started == [(token, 123)]
+
+
+def test_pairing_saves_to_keychain_only_when_approved(monkeypatch, capsys):
+    from backend.setup import telegram as setup
+
+    token = "12345:" + "a" * 30
+    code = "0123456789abcdef"
+    class Client:
+        def __init__(self, supplied): pass
+        def call(self, method, payload):
+            return {"username": "ExampleBot"} if method == "getMe" else [{"update_id": 10, **update(123, f"/pair {code}")}]
+    monkeypatch.setattr("sys.argv", ["telegram"])
+    monkeypatch.setattr(setup, "port_available", lambda: True)
+    monkeypatch.setattr(setup.getpass, "getpass", lambda prompt: token)
+    monkeypatch.setattr(setup.secrets, "token_hex", lambda n: code)
+    monkeypatch.setattr(setup, "TelegramClient", Client)
+    inputs = iter(["", "y", "y"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+    saved = []
+    monkeypatch.setattr(setup.credentials, "save", lambda t, c: saved.append((t, c)))
+    monkeypatch.setattr(setup, "start_api", lambda *args: None)
+    setup.main()
+    assert saved == [(token, 123)]
+    assert token not in capsys.readouterr().out

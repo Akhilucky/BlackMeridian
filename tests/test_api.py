@@ -41,3 +41,17 @@ def test_api_validates_scenario_and_exposes_multi_action(tmp_path, monkeypatch):
         assert report["status"] == "failed"
         assert [a["status"] for a in report["plan"]] == ["executed", "denied"]
         assert report["scenario"]["outage_count"] == 2
+
+
+def test_research_audit_endpoint(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/research-audit.db")
+    with TestClient(app) as client:
+        research_id = uuid4()
+        assert client.get(f"/api/research/{research_id}/audit").status_code == 404
+        app.state.runtime.store.record_audit(f"research:{research_id}", [("research_proposed", {})])
+        response = client.get(f"/api/research/{research_id}/audit")
+        assert response.status_code == 200
+        assert response.json()[0]["event_type"] == "research_proposed"
+        assert client.get("/api/research/not-an-id/audit").status_code == 422

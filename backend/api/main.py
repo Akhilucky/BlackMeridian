@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -93,3 +94,11 @@ def mission_audit(mission_id: str, http: Request):
     if store.job(mission_id) is None:
         raise HTTPException(status_code=404, detail="Mission audit not found")
     return store.audit_entries(mission_id)
+
+
+@app.get("/api/research/{research_id}/audit")
+def research_audit(research_id: UUID, http: Request):
+    entries = http.app.state.runtime.store.audit_entries(f"research:{research_id}")
+    if not entries:
+        raise HTTPException(status_code=404, detail="Research audit not found")
+    return entries

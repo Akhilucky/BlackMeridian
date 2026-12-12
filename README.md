@@ -72,7 +72,7 @@ Run `python -m benchmarks.scenarios` for ten two-outage baseline runs plus resou
 
 ## Text requests and local model planning
 
-The command center accepts a narrow set of text requests: `Restore simulated power`, `Restore power`, `Restore critical infrastructure`, `Restore simulated critical infrastructure`, and `Run blackout simulation`. Case, extra spaces, and trailing periods are ignored. Other requests are rejected: this is not yet an unrestricted conversational assistant, web researcher, coding agent, or self-modifying system.
+The command center accepts a narrow set of text requests: `Restore simulated power`, `Restore power`, `Restore critical infrastructure`, `Restore simulated critical infrastructure`, and `Run blackout simulation`. Case, extra spaces, and trailing periods are ignored. Other mission requests are rejected. Telegram separately supports bounded Wikipedia research; this is not an unrestricted conversational assistant, coding agent, or self-modifying system.
 
 Choose **Baseline** for the deterministic planner or **Mock model** for a deterministic offline model substitute that prioritizes sources serving more critical facilities. **Local model** opts into an Ollama-compatible service at the fixed loopback address `127.0.0.1:11434`. Set `BLACKMERIDIAN_OLLAMA_MODEL` to an already installed local model name (default: `llama3.2`). No model is installed or downloaded automatically. The service receives the mission objective, simulated world snapshot and capability description. A structured, bounded response is parsed as untrusted data, and every proposed action still goes through DEADBOLT. Model errors or invalid output fail the request without silently using a different planner. Planning happens before the durable mission is created; failed planning attempts are not yet saved in mission audit. The optional adapter has been exercised with a simulated service response, not a live local model.
 
@@ -83,56 +83,41 @@ python -m benchmarks.planners
 
 The latter compares three seeds for the deterministic baseline and offline mock. It is not an AI benchmark. The one-second action deadline includes child-process startup and can be sensitive to host load.
 
-## Optional Telegram messages
+## Telegram research and persistent connection
 
-The Telegram bridge is **off by default**. When enabled it polls Telegram's Bot API and accepts text only from one explicitly configured private chat and its matching sender ID. It can answer `/help` and `/status`, and accept the same limited recovery text listed above. It uses the baseline planner for Telegram missions. It cannot browse, edit code, control external infrastructure, or process voice. Replies and messages travel through Telegram; do not send secrets to the bot. A stable mission ID prevents a redelivered update from launching a duplicate simulation, though a reply can be repeated after a connection failure. The bridge uses long polling and does not support an existing webhook or multiple running consumers for the same bot.
+The private Telegram bot supports natural questions such as `What is solar energy?` and `/research solar energy`. It returns up to two short passages from English Wikipedia with direct source links. This is retrieval, not an AI-written synthesis or independently verified answer. Only English Wikipedia is searched; it may not cover recent events or every question. Check sources and use specialist sources where accuracy matters. Questions are sent to Wikimedia; do not include private information. Retrieved text is untrusted data and cannot invoke BLACKMERIDIAN tools. DEADBOLT authorizes the fixed read-only research operation before it contacts Wikipedia. The audit records the decision and outcome without storing the question; successful responses include a research ID, retrievable locally at `/api/research/{id}/audit`. The bot limits research to five requests per minute per process. It also supports `/help`, `/status`, `/mission <full-id>` and the existing `Restore simulated power` mission command.
 
-### Guided setup (recommended)
+The bridge accepts only the configured private chat and matching sender ID. It is opt-in, uses Telegram long polling and has no webhooks, general web browsing, shell, project editing, voice, or real infrastructure access. Messages and responses travel through Telegram. Research requests may repeat if Telegram redelivers an update; mission creation is idempotent. Rate limits reset after a restart. The local API remains unauthenticated and must stay bound to loopback.
 
-1. Create your bot with [BotFather](https://core.telegram.org/bots/tutorial). Keep its token private; do not paste it into a chat.
-2. Stop any already-running BLACKMERIDIAN API. Open Terminal on your Mac and run:
+### Pair once and save in macOS Keychain
+
+1. Create your bot with [BotFather](https://core.telegram.org/bots/tutorial) if you haven't already. Never share its token in a chat or commit it to Git.
+2. Stop the currently running BLACKMERIDIAN API with Ctrl+C in its terminal. In an interactive Mac Terminal, run:
 
    ```sh
    cd /Users/akhileshkumaravel/Documents/ChatGPT/BlackMer
    python3 -m backend.setup.telegram
    ```
 
-3. Paste the token into the hidden terminal prompt. The setup contacts Telegram, shows your bot's username, and prints a unique pairing command. From your phone, open that bot in Telegram and send the command exactly as shown.
-4. Press Enter in the Mac terminal. When asked, enter `y` only if you sent the pairing message yourself. Keep the terminal open while using the bot. Send `/help`, then `Restore simulated power` and `/status`.
+3. Paste the token into the hidden prompt. From your phone send the printed pairing command to the bot username displayed in Terminal. Press Enter, verify that you sent the message, and confirm pairing.
+4. When asked whether to save the pairing in **macOS Keychain**, type `y`. Approve your Mac's Keychain prompt if shown. The token and private chat ID are stored together in Keychain; there is no plaintext file fallback. The program starts in the foreground; send the bot `/help` and a question to try it.
+5. To use the saved pairing in a later session without re-pairing, run:
 
-The token and chat ID are kept in the running process environment, not saved by the setup tool. The guided setup starts processing after the pairing updates, so messages that were pending during pairing are not executed as missions. When you stop the process, repeat setup to reconnect. If port 8000 is already in use, stop the existing API before running setup. If Telegram reports failure, check the token and connection and ensure no other bot consumer or webhook is active. The Python package uses `certifi` for HTTPS verification; install the project dependencies with `pip install -e '.[dev]'` if it is missing. No real bot has been tested yet; the pairing flow and bot transport are covered by fakes.
+   ```sh
+   cd /Users/akhileshkumaravel/Documents/ChatGPT/BlackMer
+   python3 -m backend.setup.telegram --start
+   ```
 
-### Manual environment setup
+### Optional: start in the background at login
 
-To configure the same bridge manually:
-
-1. Create a bot through [Telegram's BotFather tutorial](https://core.telegram.org/bots/tutorial). Keep its token private; treat it like a password and do not paste it into a chat or commit it.
-2. With the BLACKMERIDIAN API and any other bot consumer stopped, set `BLACKMERIDIAN_TELEGRAM_BOT_TOKEN` securely in your local process environment. Open your bot in Telegram and send `/start`.
-3. Run `python -m backend.telegram --identify` locally. It prints IDs from pending private messages, not their text. Confirm the ID belongs to your own account; if other people have contacted the bot, do not assume the first ID is yours. Send a fresh `/start` if no pending ID appears. Never use a group ID.
-4. Set `BLACKMERIDIAN_TELEGRAM_CHAT_ID` to your verified private ID and `BLACKMERIDIAN_TELEGRAM_ENABLED=1` in the API process environment, then start `uvicorn backend.api.main:app --host 127.0.0.1 --port 8000` from the same environment. Environment variables are not loaded automatically from `.env`. Keep the API local and keep the computer running while using the bridge.
-5. Send `Restore simulated power` to the bot, then `/status`. The bot sends the mission ID and current status. The command center can show its plan and audit log.
-
-For example, in an interactive **zsh** terminal on your Mac, after stopping the existing API, enter the token silently (it will not be echoed):
+After saving the pairing, first stop the foreground API with Ctrl+C. Then run:
 
 ```sh
-cd /Users/akhileshkumaravel/Documents/ChatGPT/BlackMer
-read -rs 'BLACKMERIDIAN_TELEGRAM_BOT_TOKEN?Bot token (hidden): '
-printf '\n'
-export BLACKMERIDIAN_TELEGRAM_BOT_TOKEN
-python -m backend.telegram --identify
+python3 -m backend.setup.telegram --install-service
 ```
 
-After you verify your private chat ID, in the same terminal run:
+This explicitly installs a macOS LaunchAgent at `~/Library/LaunchAgents/com.blackmeridian.telegram.plist`. It contains the Python and project paths, not your token; the process retrieves the pairing from Keychain. It starts at login and restarts after a crash while you are logged in and the Mac is awake. Keychain permissions, a locked keychain, sleep, logout, network outages or a moved project/interpreter can prevent it from working. Keep the Mac online. The service and Keychain paths have been tested with fakes, not installed or verified against a real Telegram bot in this environment.
 
-```sh
-read 'BLACKMERIDIAN_TELEGRAM_CHAT_ID?Verified private chat ID: '
-export BLACKMERIDIAN_TELEGRAM_CHAT_ID
-export BLACKMERIDIAN_TELEGRAM_ENABLED=1
-uvicorn backend.api.main:app --host 127.0.0.1 --port 8000
-```
+Stop and remove the login service with `python3 -m backend.setup.telegram --uninstall-service`. This retains the Keychain pairing. After uninstalling the service and stopping any foreground bot, `python3 -m backend.setup.telegram --forget` removes the saved pairing. If service bootstrap fails, the agent file may remain; inspect it and its LaunchAgent status before removing it. A failed or unrecognized uninstall does not remove the file.
 
-Environment variables in one terminal do not configure an already-running API in another process. The identifier command only reads pending updates and does not display message text. Only identify your own ID; do not configure another person's chat ID.
-
-The bridge and its authorization/idempotency logic are tested against a fake transport; no real bot or Telegram delivery has been tested in this environment. To disable it, stop the API and unset `BLACKMERIDIAN_TELEGRAM_ENABLED`. Revoke a compromised token through BotFather.
-
-In-app speech, telephone calls, web research, project creation, and supervised self-modification remain future work. Those need separate explicit integrations, identity checks and permission boundaries. A safe coding workflow would propose changes in an isolated checkout, run checks, and present a diff for review before applying or publishing them; none of that workflow is currently connected to Telegram.
+Pairing and Keychain storage require local user interaction and a Keychain-accessible macOS session. If dependencies are missing, install the project with `pip install -e '.[dev]'`. No token is required by or should be sent to the assistant. In-app speech, phone calls, project creation and supervised self-modification remain future work; see [the proposed design](docs/decisions/0004-research-and-code-changes.md).

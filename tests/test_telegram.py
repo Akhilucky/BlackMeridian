@@ -141,3 +141,15 @@ def test_safe_telegram_status_diagnostics(monkeypatch, status, message):
     monkeypatch.setattr("backend.telegram.http.client.HTTPSConnection", Connection)
     with pytest.raises(TelegramError, match=message):
         TelegramClient("12345:" + "a" * 30).call("getMe", {})
+
+
+def test_mission_lookup_is_read_only(tmp_path, monkeypatch):
+    runtime = MissionRuntime(ReportStore(f"sqlite:///{tmp_path}/lookup.db"))
+    monkeypatch.setattr(runtime, "start", lambda mission_id: None)
+    bridge = TelegramBridge(runtime, object(), 123, "identity")
+    bridge.handle(update())
+    mission = runtime.store.all_jobs()[0]
+    result = bridge.handle(update(number=43, text=f"/mission {mission.id}"))
+    assert mission.id in result and "queued" in result
+    assert "full mission ID" in bridge.handle(update(number=44, text="/mission bad"))
+    assert len(runtime.store.all_jobs()) == 1

@@ -81,6 +81,10 @@ class ReportStore:
             return list(connection.execute(select(jobs.c.id).where(
                 jobs.c.status.in_(["queued", "running"]))).scalars())
 
+    def record_audit(self, reference: str, entries: list[tuple[str, dict]]) -> None:
+        with self.engine.begin() as connection:
+            self._audit(connection, reference, entries)
+
     def audit_entries(self, mission_id: str) -> list[dict]:
         with self.engine.connect() as connection:
             rows = connection.execute(select(audit).where(
